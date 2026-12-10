@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Archive,
@@ -44,6 +45,7 @@ import { hapticSuccess, hapticTap, playTimerDone } from '../lib/haptics';
 import { LineTrendChart } from './charts/SvgCharts';
 import { PlateCalculatorModal } from './PlateCalculatorModal';
 import { RpeCalculatorModal } from './RpeCalculatorModal';
+import { ModalPortal } from './ModalPortal';
 
 interface Props {
   programDb: ProgramsDatabase | null;
@@ -1806,124 +1808,124 @@ export const WorkoutTab: React.FC<Props> = ({
       )}
 
       {/* Floating Rest Timer Bar */}
-      {(timerSec > 0 || timerRunning) && (
-        <div className="fixed bottom-24 left-3 right-3 z-40 mx-auto flex max-w-md items-center justify-between rounded-2xl border border-indigo-400/35 bg-[#121424]/95 px-4 py-2.5 shadow-2xl backdrop-blur-xl">
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-indigo-300">{timerLabel}</div>
-            <div className="text-xl font-bold tabular-nums text-white">{formatClock(timerSec)}</div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setTimerSec((s) => Math.max(0, s - 15))}
-              className="rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200"
-            >
-              −15с
-            </button>
-            <button
-              onClick={() => setTimerSec((s) => s + 30)}
-              className="rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200"
-            >
-              +30с
-            </button>
-            <button
-              onClick={() => setTimerRunning((r) => !r)}
-              className="rounded-xl bg-indigo-500 p-2 text-white"
-            >
-              {timerRunning ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            </button>
-            <button
-              onClick={() => {
-                setTimerRunning(false);
-                setTimerSec(0);
-              }}
-              className="rounded-xl bg-white/5 p-2 text-zinc-400"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 1RM Quick Edit Modal */}
-      {showPmModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
-          <form
-            onSubmit={saveOneRepMaxes}
-            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl"
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-base font-bold text-white">
-                <Dumbbell className="h-4 w-4 text-indigo-400" /> Мои ПМ (1RM) в кг
-              </h3>
+      {(timerSec > 0 || timerRunning) &&
+        createPortal(
+          <div className="fixed bottom-24 left-3 right-3 z-[90] mx-auto flex max-w-md items-center justify-between rounded-2xl border border-indigo-400/35 bg-[#121424]/95 px-4 py-2.5 shadow-2xl backdrop-blur-xl">
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-indigo-300">{timerLabel}</div>
+              <div className="text-xl font-bold tabular-nums text-white">{formatClock(timerSec)}</div>
+            </div>
+            <div className="flex items-center gap-1.5">
               <button
-                type="button"
-                onClick={() => setShowPmModal(false)}
-                className="rounded-full bg-white/5 p-1.5 text-zinc-400"
+                onClick={() => setTimerSec((s) => Math.max(0, s - 15))}
+                className="rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200"
+              >
+                −15с
+              </button>
+              <button
+                onClick={() => setTimerSec((s) => s + 30)}
+                className="rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200"
+              >
+                +30с
+              </button>
+              <button
+                onClick={() => setTimerRunning((r) => !r)}
+                className="rounded-xl bg-indigo-500 p-2 text-white"
+              >
+                {timerRunning ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              </button>
+              <button
+                onClick={() => {
+                  setTimerRunning(false);
+                  setTimerSec(0);
+                }}
+                className="rounded-xl bg-white/5 p-2 text-zinc-400"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] text-zinc-400">Присед</label>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="any"
-                  value={pmSquat}
-                  onChange={(e) => setPmSquat(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-black/40 py-2.5 text-center text-base font-bold tabular-nums text-white"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-zinc-400">Жим лёжа</label>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="any"
-                  value={pmBench}
-                  onChange={(e) => setPmBench(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-black/40 py-2.5 text-center text-base font-bold tabular-nums text-white"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-zinc-400">Становая</label>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="any"
-                  value={pmDeadlift}
-                  onChange={(e) => setPmDeadlift(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-black/40 py-2.5 text-center text-base font-bold tabular-nums text-white"
-                />
-              </div>
-            </div>
-            <div className="mt-3 flex items-center justify-between text-xs text-zinc-400">
-              <span>Шаг округления весов:</span>
-              <div className="flex gap-1">
-                {([2.5, 1.25] as const).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setPmStep(s)}
-                    className={`rounded-lg px-2.5 py-1 font-semibold ${
-                      pmStep === s ? 'bg-indigo-500 text-white' : 'bg-white/5 text-zinc-300'
-                    }`}
-                  >
-                    {s} кг
-                  </button>
-                ))}
-              </div>
-            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* 1RM Quick Edit Modal */}
+      <ModalPortal open={showPmModal} onClose={() => setShowPmModal(false)}>
+        <form
+          onSubmit={saveOneRepMaxes}
+          className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl"
+        >
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-base font-bold text-white">
+              <Dumbbell className="h-4 w-4 text-indigo-400" /> Мои ПМ (1RM) в кг
+            </h3>
             <button
-              type="submit"
-              className="mt-4 w-full rounded-xl bg-indigo-500 py-3 text-sm font-semibold text-white"
+              type="button"
+              onClick={() => setShowPmModal(false)}
+              className="rounded-full bg-white/5 p-1.5 text-zinc-400"
             >
-              Пересчитать веса
+              <X className="h-4 w-4" />
             </button>
-          </form>
-        </div>
-      )}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">Присед</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                value={pmSquat}
+                onChange={(e) => setPmSquat(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-black/40 py-2.5 text-center text-base font-bold tabular-nums text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">Жим лёжа</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                value={pmBench}
+                onChange={(e) => setPmBench(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-black/40 py-2.5 text-center text-base font-bold tabular-nums text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">Становая</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                value={pmDeadlift}
+                onChange={(e) => setPmDeadlift(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-black/40 py-2.5 text-center text-base font-bold tabular-nums text-white"
+              />
+            </div>
+          </div>
+          <div className="mt-3 flex items-center justify-between text-xs text-zinc-400">
+            <span>Шаг округления весов:</span>
+            <div className="flex gap-1">
+              {([2.5, 1.25] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setPmStep(s)}
+                  className={`rounded-lg px-2.5 py-1 font-semibold ${
+                    pmStep === s ? 'bg-indigo-500 text-white' : 'bg-white/5 text-zinc-300'
+                  }`}
+                >
+                  {s} кг
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            type="submit"
+            className="mt-4 w-full rounded-xl bg-indigo-500 py-3 text-sm font-semibold text-white"
+          >
+            Пересчитать веса
+          </button>
+        </form>
+      </ModalPortal>
 
       <RpeCalculatorModal
         open={showRpeModal}

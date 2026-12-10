@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Disc, Minus, Plus, X } from 'lucide-react';
+import { ModalPortal } from './ModalPortal';
 
 interface Props {
   open: boolean;
@@ -40,11 +41,9 @@ export const PlateCalculatorModal: React.FC<Props> = ({ open, initialWeight, onC
     return { perSide, loadedWeight, remainder: rem };
   }, [weight]);
 
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
-      <div className="safe-bottom w-full max-w-md rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl">
+    <ModalPortal open={open} onClose={onClose}>
+      <div className="safe-bottom w-full max-w-md rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Disc className="h-5 w-5 text-indigo-400" />
@@ -137,6 +136,6 @@ export const PlateCalculatorModal: React.FC<Props> = ({ open, initialWeight, onC
           )}
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

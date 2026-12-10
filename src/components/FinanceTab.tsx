@@ -32,6 +32,7 @@ import {
 import { formatMoney, todayIso } from '../lib/db';
 import { hapticSuccess, hapticTap } from '../lib/haptics';
 import { DonutChart, GroupedBarChart } from './charts/SvgCharts';
+import { ModalPortal } from './ModalPortal';
 
 interface Props {
   finance: FinanceState;
@@ -1173,12 +1174,11 @@ export const FinanceTab: React.FC<Props> = ({
       </button>
 
       {/* Add/Edit Transaction Modal */}
-      {txModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
-          <form
-            onSubmit={handleSaveTx}
-            className="safe-bottom max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl"
-          >
+      <ModalPortal open={txModalOpen} onClose={() => setTxModalOpen(false)}>
+        <form
+          onSubmit={handleSaveTx}
+          className="safe-bottom max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl"
+        >
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-white">
                 {editingTxId ? 'Редактировать операцию' : 'Новая операция'}
@@ -1410,15 +1410,14 @@ export const FinanceTab: React.FC<Props> = ({
               {editingTxId ? 'Сохранить изменения' : 'Добавить'}
             </button>
           </form>
-        </div>
-      )}
+      </ModalPortal>
 
       {/* Account Modal */}
-      {accModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
+      <ModalPortal open={Boolean(accModal)} onClose={() => setAccModal(null)}>
+        {accModal && (
           <form
             onSubmit={handleSaveAccount}
-            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl"
+            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl"
           >
             <div className="mb-4 flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-base font-bold text-white">
@@ -1503,15 +1502,15 @@ export const FinanceTab: React.FC<Props> = ({
               </div>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </ModalPortal>
 
       {/* Budget Modal */}
-      {budgetCat && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
+      <ModalPortal open={Boolean(budgetCat)} onClose={() => setBudgetCat(null)}>
+        {budgetCat && (
           <form
             onSubmit={handleSaveBudget}
-            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl"
+            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl"
           >
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">
@@ -1537,12 +1536,11 @@ export const FinanceTab: React.FC<Props> = ({
               Обновить лимит
             </button>
           </form>
-        </div>
-      )}
+        )}
+      </ModalPortal>
 
       {/* Income Goal Modal */}
-      {incomeGoalModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
+      <ModalPortal open={incomeGoalModal} onClose={() => setIncomeGoalModal(false)}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1550,7 +1548,7 @@ export const FinanceTab: React.FC<Props> = ({
               onChangeSettings({ ...settings, monthlyIncomeGoal: val });
               setIncomeGoalModal(false);
             }}
-            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl"
+            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl"
           >
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">Цель дохода в месяц (₽)</h3>
@@ -1573,15 +1571,13 @@ export const FinanceTab: React.FC<Props> = ({
               Сохранить цель
             </button>
           </form>
-        </div>
-      )}
+      </ModalPortal>
 
       {/* Add Recurring Payment Modal */}
-      {recModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
+      <ModalPortal open={recModalOpen} onClose={() => setRecModalOpen(false)}>
           <form
             onSubmit={handleAddRecurring}
-            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl space-y-3"
+            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">Новая подписка / регулярка</h3>
@@ -1650,15 +1646,13 @@ export const FinanceTab: React.FC<Props> = ({
               Добавить
             </button>
           </form>
-        </div>
-      )}
+      </ModalPortal>
 
       {/* Add Goal Modal */}
-      {goalModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
+      <ModalPortal open={goalModalOpen} onClose={() => setGoalModalOpen(false)}>
           <form
             onSubmit={handleAddGoal}
-            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl space-y-3"
+            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">Новая копилка / цель</h3>
@@ -1704,15 +1698,14 @@ export const FinanceTab: React.FC<Props> = ({
               Создать цель
             </button>
           </form>
-        </div>
-      )}
+      </ModalPortal>
 
       {/* Top Up Goal Modal */}
-      {topUpGoal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
+      <ModalPortal open={Boolean(topUpGoal)} onClose={() => setTopUpGoal(null)}>
+        {topUpGoal && (
           <form
             onSubmit={handleTopUpGoal}
-            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl space-y-3"
+            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">
@@ -1740,8 +1733,8 @@ export const FinanceTab: React.FC<Props> = ({
               Добавить в копилку
             </button>
           </form>
-        </div>
-      )}
+        )}
+      </ModalPortal>
     </div>
   );
 };

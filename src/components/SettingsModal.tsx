@@ -10,6 +10,7 @@ import {
   WorkoutLog,
 } from '../types';
 import { pullBackupFromGist, pushBackupToGist } from '../lib/gistSync';
+import { ModalPortal } from './ModalPortal';
 
 interface Props {
   open: boolean;
@@ -49,8 +50,6 @@ export const SettingsModal: React.FC<Props> = ({
   const [gistId, setGistId] = useState(settings.gistId);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  if (!open) return null;
 
   function buildPayload(): AppBackupPayload {
     return {
@@ -168,8 +167,8 @@ export const SettingsModal: React.FC<Props> = ({
   const totalWeeksCount = (programDb?.weeks.length || 0) + customWeeks.length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
-      <div className="safe-bottom max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl">
+    <ModalPortal open={open} onClose={onClose}>
+      <div className="safe-bottom max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#11131e] p-5 shadow-2xl sm:rounded-3xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-bold text-white">Настройки и синхронизация</h2>
           <button onClick={onClose} className="rounded-full bg-white/5 p-1.5 text-zinc-400">
@@ -358,6 +357,6 @@ export const SettingsModal: React.FC<Props> = ({
           <b>«На экран "Домой"»</b>. Приложение появится как отдельная иконка <b>Pulse</b> и будет работать офлайн.
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

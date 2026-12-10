@@ -9,6 +9,7 @@ import {
   calcWeightFromRpe,
   estimateE1RM,
 } from '../lib/rpe';
+import { ModalPortal } from './ModalPortal';
 
 interface Props {
   open: boolean;
@@ -32,13 +33,11 @@ export const RpeCalculatorModal: React.FC<Props> = ({ open, oneRepMaxes, onClose
     return estimateE1RM(w, r, rp);
   }, [weight, reps, rpe]);
 
-  if (!open) return null;
-
   const activeRm = mode === 'pct' ? 0 : oneRepMaxes[mode];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
-      <div className="safe-bottom max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#11131e] p-4 sm:rounded-3xl">
+    <ModalPortal open={open} onClose={onClose}>
+      <div className="safe-bottom max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#11131e] p-4 shadow-2xl sm:rounded-3xl">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Calculator className="h-4 w-4 text-indigo-400" />
@@ -197,6 +196,6 @@ export const RpeCalculatorModal: React.FC<Props> = ({ open, oneRepMaxes, onClose
           </div>
         )}
       </div>
-    </div>
+    </ModalPortal>
   );
 };
