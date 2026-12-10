@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/components/bodytab.tsx","./src/components/financetab.tsx","./src/components/settingsmodal.tsx","./src/components/workouttab.tsx","./src/components/charts/svgcharts.tsx","./src/lib/db.ts","./src/lib/gistsync.ts","./src/lib/pdfimporter.ts","./src/lib/rpe.ts","./src/lib/tdee.ts"],"version":"5.7.3"}
