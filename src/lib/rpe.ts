@@ -100,3 +100,41 @@ export function parseFirstRepCount(repsStr: string): number {
   const m = repsStr.match(/\d+/);
   return m ? parseInt(m[0], 10) : 5;
 }
+
+export interface VariationEstimate {
+  factor: number;
+  isVariation: boolean;
+  label: string | null;
+}
+
+const VARIATION_RULES: { patterns: string[]; factor: number; label: string }[] = [
+  { patterns: ['узким хват', 'узикм хват'], factor: 0.9, label: 'узкий хват' },
+  { patterns: ['обратным хват'], factor: 0.8, label: 'обратный хват' },
+  { patterns: ['ногами на лавку', 'ноги на лавку'], factor: 0.88, label: 'ноги на лавке' },
+  { patterns: ['средним хват'], factor: 0.95, label: 'средний хват' },
+  { patterns: ['паузой', 'пауза'], factor: 0.94, label: 'с паузой' },
+  { patterns: ['медленной эксцентрикой'], factor: 0.88, label: 'медленная эксцентрика' },
+  { patterns: ['с резиной', 'с цепями'], factor: 0.85, label: 'с резиной/цепями' },
+  { patterns: ['до колена', 'из ямы', 'с плинтов'], factor: 0.92, label: 'вариация амплитуды' },
+];
+
+export function getVariationEstimate(exerciseName: string): VariationEstimate {
+  const low = exerciseName.toLowerCase();
+  let factor = 1.0;
+  const labels: string[] = [];
+
+  for (const rule of VARIATION_RULES) {
+    if (rule.patterns.some((p) => low.includes(p))) {
+      factor *= rule.factor;
+      labels.push(rule.label);
+    }
+  }
+
+  const clamped = Math.round(Math.min(1.0, Math.max(0.7, factor)) * 100) / 100;
+  return {
+    factor: clamped,
+    isVariation: clamped < 0.995,
+    label: labels.length > 0 ? labels.join(', ') : null,
+  };
+}
+

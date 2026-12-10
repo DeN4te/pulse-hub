@@ -35,6 +35,7 @@ import {
   calcWeightFromRpe,
   estimateE1RM,
   generateWarmupSets,
+  getVariationEstimate,
   parseFirstRepCount,
 } from '../lib/rpe';
 import { parseProgramPdfFile } from '../lib/pdfImporter';
@@ -175,9 +176,9 @@ export const WorkoutTab: React.FC<Props> = ({
 
   const currentLog: WorkoutLog | undefined = logKey ? workoutLogs[logKey] : undefined;
 
-  // Lookup previous logged weight for an exercise name
+  // Lookup previous logged weight and best e1RM for an exercise name
   const lastExerciseHistory = useMemo(() => {
-    const byName = new Map<string, { date: string; summary: string }>();
+    const byName = new Map<string, { date: string; summary: string; bestE1rm: number | null }>();
     const sortedLogs = Object.values(workoutLogs).sort((a, b) => b.date.localeCompare(a.date));
     // Build id -> name lookup from allWeeks
     const idToName = new Map<string, string>();
@@ -195,9 +196,20 @@ export const WorkoutTab: React.FC<Props> = ({
         const doneSets = sets.filter((s) => s.weight || s.reps);
         if (doneSets.length === 0) continue;
         const best = doneSets[doneSets.length - 1];
+        let bestE1rm = 0;
+        for (const s of doneSets) {
+          const w = parseFloat(s.weight.replace(',', '.'));
+          const r = parseInt(s.reps, 10);
+          const rpe = s.rpe ? parseFloat(s.rpe.replace(',', '.')) : undefined;
+          if (w > 0 && r > 0) {
+            const est = estimateE1RM(w, r, rpe);
+            if (est > bestE1rm) bestE1rm = est;
+          }
+        }
         byName.set(name, {
           date: log.date,
           summary: `${best.weight || '?'}кг×${best.reps || '?'}${best.rpe ? ` @${best.rpe}` : ''}`,
+          bestE1rm: bestE1rm > 0 ? bestE1rm : null,
         });
       }
     }
@@ -252,7 +264,7 @@ export const WorkoutTab: React.FC<Props> = ({
 
   function updateSet(
     exId: string,
-    totalSets: number,
+    _totalSets: number,
     setIdx: number,
     patch: Partial<LoggedSet>,
     defaults: { weight: number | null; reps: string; rpe: number | null }[],
@@ -262,7 +274,7 @@ export const WorkoutTab: React.FC<Props> = ({
     if (!logKey) return;
     const log = getOrCreateLog();
     const existingArr = log.setsByExercise[exId] ? [...log.setsByExercise[exId]] : [];
-    while (existingArr.length < totalSets) {
+    while (existingArr.length <= setIdx) {
       const idx = existingArr.length;
       const d = defaults[idx] || { weight: null, reps: '', rpe: null };
       existingArr.push({
@@ -678,25 +690,68 @@ export const WorkoutTab: React.FC<Props> = ({
                   const oneRM = getOneRmForLift(ex.baseLift);
                   const prev = lastExerciseHistory.get(ex.name.toLowerCase());
                   const firstReps = parseFirstRepCount(ex.reps);
+                  const variation = getVariationEstimate(ex.name);
+
+                  // Tier 1: live autoregulation from already-entered sets in this session
+                  let liveE1rm: number | null = null;
+                  const loggedSetsForEx = currentLog?.setsByExercise?.[ex.id] || [];
+                  for (let i = loggedSetsForEx.length - 1; i >= 0; i--) {
+                    const s = loggedSetsForEx[i];
+                    const w = parseFloat(s.weight.replace(',', '.'));
+                    const r = parseInt(s.reps, 10);
+                    const plannedRpe = ex.rpes[i] ?? ex.rpes[ex.rpes.length - 1] ?? undefined;
+                    const rpeVal = s.rpe ? parseFloat(s.rpe.replace(',', '.')) : plannedRpe;
+                    if (w > 0 && r > 0) {
+                      const est = estimateE1RM(w, r, rpeVal);
+                      if (est > 0) {
+                        liveE1rm = est;
+                        break;
+                      }
+                    }
+                  }
+
+                  let effectiveRpeE1rm: number | null = null;
+                  let rpeSourceHint: string | null = null;
+                  let isApproxVariation = false;
+
+                  if (ex.prescriptionType === 'rpe') {
+                    if (liveE1rm !== null) {
+                      effectiveRpeE1rm = liveE1rm;
+                      rpeSourceHint = `По твоему подходу сегодня: e1RM ${Math.round(liveE1rm)} кг`;
+                    } else if (prev?.bestE1rm) {
+                      effectiveRpeE1rm = prev.bestE1rm;
+                      rpeSourceHint = `По твоей истории: e1RM ${Math.round(prev.bestE1rm)} кг`;
+                    } else if (oneRM > 0) {
+                      effectiveRpeE1rm = oneRM * variation.factor;
+                      if (variation.isVariation) {
+                        isApproxVariation = true;
+                        rpeSourceHint = `Ориентир ~${Math.round(variation.factor * 100)}% от ПМ (${variation.label})`;
+                      }
+                    }
+                  }
 
                   const setDefaults = Array.from({ length: ex.sets }, (_, i) => {
                     const pct = ex.percents[i] ?? ex.percents[ex.percents.length - 1] ?? null;
                     const rpe = ex.rpes[i] ?? ex.rpes[ex.rpes.length - 1] ?? null;
-                    let targetKg: number | null = null;
+                    let hintKg: number | null = null;
+                    let prefillKg: number | null = null;
+
                     if (pct && oneRM > 0) {
-                      targetKg = calcTargetWeight(oneRM, pct, settings.oneRepMaxes.roundingStep);
-                    } else if (rpe && oneRM > 0) {
-                      targetKg = calcWeightFromRpe(
-                        oneRM,
+                      hintKg = calcTargetWeight(oneRM, pct, settings.oneRepMaxes.roundingStep);
+                      prefillKg = hintKg;
+                    } else if (rpe && effectiveRpeE1rm && effectiveRpeE1rm > 0) {
+                      hintKg = calcWeightFromRpe(
+                        effectiveRpeE1rm,
                         firstReps,
                         rpe,
                         settings.oneRepMaxes.roundingStep
                       );
+                      prefillKg = isApproxVariation ? null : hintKg;
                     }
-                    return { weight: targetKg, reps: ex.reps, rpe, pct };
+                    return { weight: prefillKg, hintWeight: hintKg, reps: ex.reps, rpe, pct };
                   });
 
-                  const firstWorkingWeight = setDefaults[0]?.weight || 60;
+                  const firstWorkingWeight = setDefaults[0]?.hintWeight || 60;
                   const warmupSteps = generateWarmupSets(
                     firstWorkingWeight,
                     ex.reps,
@@ -739,6 +794,9 @@ export const WorkoutTab: React.FC<Props> = ({
 
                       {ex.notes && (
                         <div className="mt-1.5 text-[11px] text-zinc-400">{ex.notes}</div>
+                      )}
+                      {rpeSourceHint && (
+                        <div className="mt-1 text-[11px] text-amber-300/80">{rpeSourceHint}</div>
                       )}
                       {prev && (
                         <div className="mt-1 text-[11px] text-zinc-500">
@@ -787,7 +845,9 @@ export const WorkoutTab: React.FC<Props> = ({
                               <span className="text-xs font-semibold text-zinc-400">{sIdx + 1}</span>
                               <span className="truncate text-[11px] tabular-nums text-zinc-300">
                                 {def.pct ? `${def.pct}%` : def.rpe ? `@${def.rpe}` : ex.reps}
-                                {def.weight ? ` · ${def.weight}кг` : ''}
+                                {def.hintWeight
+                                  ? ` · ${isApproxVariation ? '~' : ''}${def.hintWeight}кг`
+                                  : ''}
                               </span>
                               <input
                                 type="number"
@@ -805,7 +865,7 @@ export const WorkoutTab: React.FC<Props> = ({
                                     ex.name
                                   )
                                 }
-                                placeholder="кг"
+                                placeholder={def.hintWeight ? `~${def.hintWeight}` : 'кг'}
                                 className="w-full rounded-lg border border-white/10 bg-black/40 py-1 text-center text-xs font-semibold tabular-nums text-white focus:border-indigo-500 focus:outline-none"
                               />
                               <input
