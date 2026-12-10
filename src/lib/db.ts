@@ -34,6 +34,8 @@ export const DEFAULT_FINANCE: FinanceState = {
     { id: 'cat-inc-other', name: 'Пенсия / переводы / прочее', type: 'income', scope: 'personal', color: '#818cf8', emoji: '💳' },
   ],
   transactions: [],
+  recurring: [],
+  goals: [],
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -61,6 +63,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   gistToken: '',
   gistId: '',
   lastSyncAt: null,
+  monthlyIncomeGoal: 100000,
+  hideBalances: false,
 };
 
 function openDb(): Promise<IDBDatabase> {
@@ -131,10 +135,18 @@ export async function loadAllState(): Promise<LoadedAppState> {
     ratesToRub: { ...DEFAULT_SETTINGS.ratesToRub, ...(settings?.ratesToRub || {}) },
     oneRepMaxes: { ...DEFAULT_SETTINGS.oneRepMaxes, ...(settings?.oneRepMaxes || {}) },
     bodyGoals: { ...DEFAULT_SETTINGS.bodyGoals, ...(settings?.bodyGoals || {}) },
+    monthlyIncomeGoal: settings?.monthlyIncomeGoal ?? DEFAULT_SETTINGS.monthlyIncomeGoal,
+    hideBalances: settings?.hideBalances ?? false,
+  };
+
+  const mergedFinance: FinanceState = {
+    ...(finance || DEFAULT_FINANCE),
+    recurring: finance?.recurring ?? [],
+    goals: finance?.goals ?? [],
   };
 
   return {
-    finance: finance || DEFAULT_FINANCE,
+    finance: mergedFinance,
     workoutLogs: workoutLogs || {},
     customWeeks: customWeeks || [],
     programDb: programDb || null,
@@ -157,9 +169,16 @@ export async function restoreFullBackup(payload: AppBackupPayload): Promise<Load
     ratesToRub: { ...DEFAULT_SETTINGS.ratesToRub, ...(payload.settings?.ratesToRub || {}) },
     oneRepMaxes: { ...DEFAULT_SETTINGS.oneRepMaxes, ...(payload.settings?.oneRepMaxes || {}) },
     bodyGoals: { ...DEFAULT_SETTINGS.bodyGoals, ...(payload.settings?.bodyGoals || {}) },
+    monthlyIncomeGoal: payload.settings?.monthlyIncomeGoal ?? DEFAULT_SETTINGS.monthlyIncomeGoal,
+    hideBalances: payload.settings?.hideBalances ?? false,
+  };
+  const mergedFinance: FinanceState = {
+    ...(payload.finance || DEFAULT_FINANCE),
+    recurring: payload.finance?.recurring ?? [],
+    goals: payload.finance?.goals ?? [],
   };
   const ops: Promise<void>[] = [
-    saveFinance(payload.finance || DEFAULT_FINANCE),
+    saveFinance(mergedFinance),
     saveWorkoutLogs(payload.workoutLogs || {}),
     saveCustomWeeks(payload.customWeeks || []),
     saveBodyEntries(payload.bodyEntries || {}),
@@ -171,7 +190,7 @@ export async function restoreFullBackup(payload: AppBackupPayload): Promise<Load
   await Promise.all(ops);
   const existingDb = payload.programDb ?? (await kvGet<ProgramsDatabase>('programDb')) ?? null;
   return {
-    finance: payload.finance || DEFAULT_FINANCE,
+    finance: mergedFinance,
     workoutLogs: payload.workoutLogs || {},
     customWeeks: payload.customWeeks || [],
     programDb: existingDb,

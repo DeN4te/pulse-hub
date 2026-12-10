@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Dumbbell, Scale, Settings, Wallet } from 'lucide-react';
+import { Dumbbell, LayoutDashboard, Scale, Settings, Wallet } from 'lucide-react';
 import {
   AppBackupPayload,
   AppSettings,
@@ -7,6 +7,7 @@ import {
   FinanceState,
   ProgramWeek,
   ProgramsDatabase,
+  TransactionType,
   WorkoutLog,
 } from './types';
 import {
@@ -21,17 +22,23 @@ import {
   saveSettings,
   saveWorkoutLogs,
 } from './lib/db';
+import { hapticTap } from './lib/haptics';
+import { DashboardTab } from './components/DashboardTab';
 import { FinanceTab } from './components/FinanceTab';
 import { WorkoutTab } from './components/WorkoutTab';
 import { BodyTab } from './components/BodyTab';
 import { SettingsModal } from './components/SettingsModal';
 
-type TabId = 'finance' | 'workout' | 'body';
+type TabId = 'dashboard' | 'finance' | 'workout' | 'body';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('finance');
+  const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [ready, setReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [quickFinanceSignal, setQuickFinanceSignal] = useState<{
+    type: TransactionType;
+    seq: number;
+  } | null>(null);
 
   const [finance, setFinance] = useState<FinanceState>(DEFAULT_FINANCE);
   const [workoutLogs, setWorkoutLogs] = useState<Record<string, WorkoutLog>>({});
@@ -76,8 +83,8 @@ export function App() {
     setProgramDb(next);
     saveProgramDb(next);
     if (next.defaultActiveWeekId) {
-      const hasDefault = next.weeks.some((w) => w.id === settings.activeWeekId);
-      if (!hasDefault) {
+      const hasCurrent = next.weeks.some((w) => w.id === settings.activeWeekId);
+      if (!hasCurrent) {
         updateSettings({
           ...settings,
           activeWeekId: next.defaultActiveWeekId,
@@ -109,27 +116,37 @@ export function App() {
 
   if (!ready) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#09090f] text-sm text-zinc-400">
-        Загрузка BIG D...
+      <div className="flex min-h-screen items-center justify-center bg-[#06070d] text-sm text-zinc-400">
+        Загрузка Pulse...
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#09090f] text-zinc-100">
+    <div className="min-h-screen text-zinc-100">
       {/* Top Sticky Header */}
-      <header className="safe-top sticky top-0 z-30 border-b border-white/5 bg-[#09090f]/85 px-4 pb-2.5 backdrop-blur-xl">
+      <header className="safe-top sticky top-0 z-30 border-b border-white/[0.06] bg-[#06070d]/80 px-4 pb-2.5 backdrop-blur-xl">
         <div className="mx-auto flex max-w-xl items-center justify-between">
-          <div className="flex items-center gap-2.5">
+          <button
+            onClick={() => {
+              hapticTap();
+              setActiveTab('dashboard');
+            }}
+            className="flex items-center gap-2.5"
+          >
             <img
-              src="./icon-192.png?v=2"
-              alt="BIG D"
+              src="./icon-192.png?v=3"
+              alt="Pulse"
               className="h-8 w-8 rounded-xl border border-white/10 object-cover shadow-sm"
             />
-            <span className="text-base font-extrabold tracking-tight text-white">BIG D</span>
-          </div>
+            <span className="text-base font-extrabold tracking-tight text-white">Pulse</span>
+          </button>
+
           <button
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              hapticTap();
+              setSettingsOpen(true);
+            }}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-300 active:scale-95"
             aria-label="Настройки"
           >
@@ -140,10 +157,27 @@ export function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-xl px-3.5 pt-4">
+        {activeTab === 'dashboard' && (
+          <DashboardTab
+            finance={finance}
+            programDb={programDb}
+            customWeeks={customWeeks}
+            workoutLogs={workoutLogs}
+            bodyEntries={bodyEntries}
+            settings={settings}
+            onChangeSettings={updateSettings}
+            onNavigateTab={(t) => setActiveTab(t)}
+            onQuickFinance={(type) => {
+              setActiveTab('finance');
+              setQuickFinanceSignal({ type, seq: Date.now() });
+            }}
+          />
+        )}
         {activeTab === 'finance' && (
           <FinanceTab
             finance={finance}
             settings={settings}
+            quickOpenSignal={quickFinanceSignal}
             onChangeFinance={updateFinance}
             onChangeSettings={updateSettings}
           />
@@ -170,27 +204,33 @@ export function App() {
         )}
       </main>
 
-      {/* Glassmorphic Bottom Navigation */}
-      <nav className="safe-bottom fixed bottom-0 left-0 right-0 z-30 border-t border-white/10 bg-[#0d0d16]/90 px-4 pt-2 backdrop-blur-xl">
-        <div className="mx-auto grid max-w-xl grid-cols-3 gap-2">
+      {/* Floating Glassmorphic Bottom Dock */}
+      <nav className="safe-bottom fixed bottom-0 left-0 right-0 z-30 px-3 pt-1">
+        <div className="mx-auto grid max-w-xl grid-cols-4 gap-1 rounded-3xl border border-white/10 bg-[#0d0f1a]/90 p-1.5 shadow-2xl backdrop-blur-2xl">
           {(
             [
+              ['dashboard', 'Сегодня', LayoutDashboard],
               ['finance', 'Финансы', Wallet],
               ['workout', 'Зал', Dumbbell],
-              ['body', 'Вес и форма', Scale],
+              ['body', 'Вес', Scale],
             ] as const
           ).map(([id, label, Icon]) => {
             const active = activeTab === id;
             return (
               <button
                 key={id}
-                onClick={() => setActiveTab(id)}
-                className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 transition ${
-                  active ? 'text-indigo-400' : 'text-zinc-500'
+                onClick={() => {
+                  hapticTap();
+                  setActiveTab(id);
+                }}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl py-2 transition ${
+                  active
+                    ? 'bg-indigo-500/20 text-indigo-300 shadow-inner'
+                    : 'text-zinc-500 hover:text-zinc-300'
                 }`}
               >
-                <Icon className={`h-5 w-5 ${active ? 'scale-110' : ''} transition-transform`} />
-                <span className="text-[11px] font-medium">{label}</span>
+                <Icon className={`h-4 w-4 ${active ? 'scale-110 text-indigo-300' : ''} transition-transform`} />
+                <span className="text-[10.5px] font-semibold">{label}</span>
               </button>
             );
           })}

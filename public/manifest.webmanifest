@@ -1,13 +1,13 @@
 {
-  "name": "BIG D",
-  "short_name": "BIG D",
+  "name": "Pulse — Личный Хаб",
+  "short_name": "Pulse",
   "description": "Финансы, Братство Протрузии и трекер веса/TDEE офлайн",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#09090f",
-  "theme_color": "#09090f",
+  "background_color": "#06070d",
+  "theme_color": "#06070d",
   "lang": "ru",
   "icons": [
     {

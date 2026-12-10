@@ -38,10 +38,33 @@ export interface Transaction {
   createdAt: string;
 }
 
+export interface RecurringPayment {
+  id: string;
+  name: string;
+  amount: number;
+  currency: Currency;
+  accountId: string;
+  categoryId: string;
+  scope: ExpenseScope;
+  dayOfMonth: number;
+  emoji: string;
+}
+
+export interface SavingsGoal {
+  id: string;
+  name: string;
+  targetRub: number;
+  currentRub: number;
+  emoji: string;
+  color: string;
+}
+
 export interface FinanceState {
   accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
+  recurring?: RecurringPayment[];
+  goals?: SavingsGoal[];
 }
 
 export type BaseLift = 'squat' | 'bench' | 'deadlift';
@@ -134,6 +157,8 @@ export interface WorkoutLog {
   completed: boolean;
   warmupDoneRounds: number[];
   setsByExercise: Record<string, LoggedSet[]>;
+  durationMin?: number;
+  tonnageKg?: number;
   note?: string;
   updatedAt: string;
 }
@@ -143,6 +168,9 @@ export interface BodyEntry {
   weightKg: number | null;
   calories: number | null;
   steps: number | null;
+  waistCm?: number | null;
+  sleepHours?: number | null;
+  energy?: number | null;
   note?: string;
 }
 
@@ -169,6 +197,8 @@ export interface AppSettings {
   gistToken: string;
   gistId: string;
   lastSyncAt: string | null;
+  monthlyIncomeGoal?: number;
+  hideBalances?: boolean;
 }
 
 export interface AppBackupPayload {

@@ -5,12 +5,16 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Disc,
   Dumbbell,
   Flame,
   Info,
   Pause,
   Play,
+  Plus,
   RotateCcw,
+  Search,
   Sparkles,
   Timer,
   Trophy,
@@ -28,9 +32,6 @@ import {
 } from '../types';
 import { todayIso } from '../lib/db';
 import {
-  RPE_REPS,
-  RPE_TABLE,
-  RPE_VALUES,
   calcTargetWeight,
   calcWeightFromRpe,
   estimateE1RM,
@@ -39,7 +40,10 @@ import {
   parseFirstRepCount,
 } from '../lib/rpe';
 import { parseProgramPdfFile } from '../lib/pdfImporter';
+import { hapticSuccess, hapticTap, playTimerDone } from '../lib/haptics';
 import { LineTrendChart } from './charts/SvgCharts';
+import { PlateCalculatorModal } from './PlateCalculatorModal';
+import { RpeCalculatorModal } from './RpeCalculatorModal';
 
 interface Props {
   programDb: ProgramsDatabase | null;
@@ -54,27 +58,6 @@ interface Props {
 
 type SubView = 'gym' | 'library' | 'progress';
 
-function beepFinish() {
-  try {
-    if (navigator.vibrate) navigator.vibrate([180, 80, 180]);
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    gain.gain.setValueAtTime(0.15, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.45);
-  } catch {
-    // ignore audio block on iOS
-  }
-}
-
 export const WorkoutTab: React.FC<Props> = ({
   programDb,
   customWeeks,
@@ -87,16 +70,20 @@ export const WorkoutTab: React.FC<Props> = ({
 }) => {
   const [subView, setSubView] = useState<SubView>('gym');
   const [libraryScope, setLibraryScope] = useState<'active' | 'archive'>('active');
+  const [librarySearch, setLibrarySearch] = useState('');
   const [expandedMacro, setExpandedMacro] = useState<number | null>(7);
   const [showAnnotations, setShowAnnotations] = useState(true);
   const [openWarmupEx, setOpenWarmupEx] = useState<Record<string, boolean>>({});
+  const [extraSetsByEx, setExtraSetsByEx] = useState<Record<string, number>>({});
+
   const [showRpeModal, setShowRpeModal] = useState(false);
   const [showPmModal, setShowPmModal] = useState(false);
+  const [plateModalWeight, setPlateModalWeight] = useState<number | null>(null);
+
   const [importingPdf, setImportingPdf] = useState(false);
   const [importMsg, setImportMsg] = useState<string | null>(null);
-  const [progressLift, setProgressLift] = useState<BaseLift>('bench');
+  const [progressFilter, setProgressFilter] = useState<string>('lift:bench');
 
-  // Active bonus mode or regular week
   const [activeBonus, setActiveBonus] = useState<BonusWorkout | null>(null);
 
   // Rest timer state
@@ -105,7 +92,12 @@ export const WorkoutTab: React.FC<Props> = ({
   const [timerLabel, setTimerLabel] = useState('Отдых');
   const timerRef = useRef<number | null>(null);
 
-  // 1RM quick modal local state
+  // Elapsed session stopwatch
+  const [sessionSec, setSessionSec] = useState<number>(0);
+  const [sessionRunning, setSessionRunning] = useState(false);
+  const sessionRef = useRef<number | null>(null);
+
+  // 1RM quick modal
   const [pmSquat, setPmSquat] = useState(String(settings.oneRepMaxes.squat));
   const [pmBench, setPmBench] = useState(String(settings.oneRepMaxes.bench));
   const [pmDeadlift, setPmDeadlift] = useState(String(settings.oneRepMaxes.deadlift));
@@ -120,7 +112,7 @@ export const WorkoutTab: React.FC<Props> = ({
       setTimerSec((prev) => {
         if (prev <= 1) {
           setTimerRunning(false);
-          beepFinish();
+          playTimerDone();
           return 0;
         }
         return prev - 1;
@@ -131,10 +123,24 @@ export const WorkoutTab: React.FC<Props> = ({
     };
   }, [timerRunning]);
 
+  useEffect(() => {
+    if (!sessionRunning) {
+      if (sessionRef.current) window.clearInterval(sessionRef.current);
+      return;
+    }
+    sessionRef.current = window.setInterval(() => {
+      setSessionSec((s) => s + 1);
+    }, 1000);
+    return () => {
+      if (sessionRef.current) window.clearInterval(sessionRef.current);
+    };
+  }, [sessionRunning]);
+
   function startTimer(seconds: number, label: string) {
     setTimerLabel(label);
     setTimerSec(seconds);
     setTimerRunning(true);
+    if (!sessionRunning && sessionSec === 0) setSessionRunning(true);
   }
 
   // Merge built-in weeks + custom uploaded weeks
@@ -176,11 +182,10 @@ export const WorkoutTab: React.FC<Props> = ({
 
   const currentLog: WorkoutLog | undefined = logKey ? workoutLogs[logKey] : undefined;
 
-  // Lookup previous logged weight and best e1RM for an exercise name
+  // Historical exercise summary & best e1RM
   const lastExerciseHistory = useMemo(() => {
     const byName = new Map<string, { date: string; summary: string; bestE1rm: number | null }>();
     const sortedLogs = Object.values(workoutLogs).sort((a, b) => b.date.localeCompare(a.date));
-    // Build id -> name lookup from allWeeks
     const idToName = new Map<string, string>();
     for (const w of allWeeks) {
       for (const d of w.days) {
@@ -216,6 +221,39 @@ export const WorkoutTab: React.FC<Props> = ({
     return byName;
   }, [workoutLogs, allWeeks, logKey]);
 
+  // Live session stats (completed sets, total sets, live tonnage)
+  const liveStats = useMemo(() => {
+    let totalPlanned = 0;
+    let totalDone = 0;
+    let tonnage = 0;
+
+    if (activeBonus) {
+      for (const ex of activeBonus.hypertrophy) {
+        const count = Math.max(ex.sets, currentLog?.setsByExercise?.[ex.id]?.length || 0, ex.sets + (extraSetsByEx[ex.id] || 0));
+        totalPlanned += count;
+      }
+    } else if (currentDay) {
+      for (const ex of [...currentDay.main, ...currentDay.hypertrophy]) {
+        const count = Math.max(ex.sets, currentLog?.setsByExercise?.[ex.id]?.length || 0, ex.sets + (extraSetsByEx[ex.id] || 0));
+        totalPlanned += count;
+      }
+    }
+
+    if (currentLog) {
+      for (const sets of Object.values(currentLog.setsByExercise)) {
+        for (const s of sets) {
+          if (s.done) {
+            totalDone += 1;
+            const w = parseFloat(s.weight.replace(',', '.')) || 0;
+            const r = parseInt(s.reps, 10) || 0;
+            if (w > 0 && r > 0) tonnage += w * r;
+          }
+        }
+      }
+    }
+    return { totalPlanned, totalDone, tonnage: Math.round(tonnage) };
+  }, [activeBonus, currentDay, currentLog, extraSetsByEx]);
+
   function getOrCreateLog(): WorkoutLog {
     if (currentLog) return currentLog;
     return {
@@ -241,6 +279,7 @@ export const WorkoutTab: React.FC<Props> = ({
       ...workoutLogs,
       [logKey]: { ...log, warmupDoneRounds: nextRounds, updatedAt: new Date().toISOString() },
     });
+    hapticTap();
     if (!exists) startTimer(60, 'Разминка');
   }
 
@@ -276,7 +315,7 @@ export const WorkoutTab: React.FC<Props> = ({
     const existingArr = log.setsByExercise[exId] ? [...log.setsByExercise[exId]] : [];
     while (existingArr.length <= setIdx) {
       const idx = existingArr.length;
-      const d = defaults[idx] || { weight: null, reps: '', rpe: null };
+      const d = defaults[idx] || defaults[defaults.length - 1] || { weight: null, reps: '', rpe: null };
       existingArr.push({
         setIndex: idx,
         weight: d.weight && d.weight > 0 ? String(d.weight) : '',
@@ -300,6 +339,7 @@ export const WorkoutTab: React.FC<Props> = ({
     });
 
     if (patch.done === true && !prev.done) {
+      hapticSuccess();
       startTimer(restSeconds, restLabel);
     }
   }
@@ -307,20 +347,29 @@ export const WorkoutTab: React.FC<Props> = ({
   function handleCompleteDay() {
     if (!logKey) return;
     const log = getOrCreateLog();
+    const nextCompleted = !log.completed;
     onChangeLogs({
       ...workoutLogs,
       [logKey]: {
         ...log,
         date: todayIso(),
-        completed: !log.completed,
+        completed: nextCompleted,
+        durationMin: sessionSec > 60 ? Math.round(sessionSec / 60) : log.durationMin,
+        tonnageKg: liveStats.tonnage > 0 ? liveStats.tonnage : log.tonnageKg,
         updatedAt: new Date().toISOString(),
       },
     });
+    if (nextCompleted) {
+      setSessionRunning(false);
+      hapticSuccess();
+    }
   }
 
   function handleAdvanceNextDay() {
     if (!currentWeek || !currentDay) return;
     const nextDay = currentDay.dayNumber + 1;
+    setSessionSec(0);
+    setSessionRunning(false);
     if (nextDay <= currentWeek.days.length) {
       onChangeSettings({ ...settings, activeDayNumber: nextDay });
       return;
@@ -369,6 +418,7 @@ export const WorkoutTab: React.FC<Props> = ({
         throw new Error('Ожидается файл programs.json с массивом weeks');
       }
       onImportProgramDb(parsed);
+      hapticSuccess();
       setImportMsg(`База загружена: ${parsed.weeks.length} нед.`);
     } catch (err) {
       setImportMsg(`Ошибка загрузки JSON: ${err instanceof Error ? err.message : 'неверный файл'}`);
@@ -377,9 +427,18 @@ export const WorkoutTab: React.FC<Props> = ({
     }
   }
 
-  // Group weeks by Macrocycle -> Part for Library view
+  // Group weeks by Macrocycle -> Part with optional search filter
   const groupedLibrary = useMemo(() => {
-    const list = libraryScope === 'active' ? activeWeeks : archivedWeeks;
+    const q = librarySearch.trim().toLowerCase();
+    const list = (libraryScope === 'active' ? activeWeeks : archivedWeeks).filter((w) => {
+      if (!q) return true;
+      if (w.title.toLowerCase().includes(q)) return true;
+      return w.days.some(
+        (d) =>
+          d.main.some((m) => m.name.toLowerCase().includes(q)) ||
+          d.hypertrophy.some((h) => h.name.toLowerCase().includes(q))
+      );
+    });
     const macros = new Map<number, Map<number, ProgramWeek[]>>();
     for (const w of list) {
       if (!macros.has(w.macrocycle)) macros.set(w.macrocycle, new Map());
@@ -391,41 +450,105 @@ export const WorkoutTab: React.FC<Props> = ({
       macro,
       parts: Array.from(partsMap.entries()).map(([part, wks]) => ({ part, weeks: wks })),
     }));
-  }, [libraryScope, activeWeeks, archivedWeeks]);
+  }, [libraryScope, activeWeeks, archivedWeeks, librarySearch]);
 
-  // e1RM Progress calculation
-  const progressData = useMemo(() => {
+  // Logged exercise names for Progress dropdown
+  const loggedExerciseNames = useMemo(() => {
+    const idToName = new Map<string, string>();
+    for (const w of allWeeks) {
+      for (const d of w.days) {
+        for (const m of d.main) idToName.set(m.id, m.name);
+        for (const h of d.hypertrophy) idToName.set(h.id, h.name);
+      }
+    }
+    const names = new Set<string>();
+    for (const log of Object.values(workoutLogs)) {
+      for (const exId of Object.keys(log.setsByExercise)) {
+        const nm = idToName.get(exId);
+        if (nm) names.add(nm);
+      }
+    }
+    return Array.from(names).sort();
+  }, [allWeeks, workoutLogs]);
+
+  // e1RM Progress & PR Board
+  const { progressPoints, prStats } = useMemo(() => {
     const idToEx = new Map<string, { name: string; baseLift: BaseLift | null }>();
     for (const w of allWeeks) {
       for (const d of w.days) {
-        for (const m of d.main) {
-          idToEx.set(m.id, { name: m.name, baseLift: m.baseLift });
-        }
+        for (const m of d.main) idToEx.set(m.id, { name: m.name, baseLift: m.baseLift });
+        for (const h of d.hypertrophy) idToEx.set(h.id, { name: h.name, baseLift: null });
       }
     }
+
     const pts: { date: string; e1rm: number; label: string }[] = [];
     const logsSorted = Object.values(workoutLogs).sort((a, b) => a.date.localeCompare(b.date));
+    let bestWeight = 0;
+    let bestE1rm = 0;
+    let totalTonnage = 0;
+    let completedCount = 0;
+
     for (const log of logsSorted) {
-      let bestForDay = 0;
+      if (log.completed) completedCount += 1;
+      let bestDayE1rm = 0;
       for (const [exId, sets] of Object.entries(log.setsByExercise)) {
         const info = idToEx.get(exId);
-        if (!info || info.baseLift !== progressLift) continue;
         for (const s of sets) {
-          const w = parseFloat(s.weight.replace(',', '.'));
-          const r = parseInt(s.reps, 10);
-          const rpe = s.rpe ? parseFloat(s.rpe.replace(',', '.')) : undefined;
-          if (w > 0 && r > 0) {
+          const w = parseFloat(s.weight.replace(',', '.')) || 0;
+          const r = parseInt(s.reps, 10) || 0;
+          if (s.done && w > 0 && r > 0) totalTonnage += w * r;
+
+          const matchesFilter =
+            progressFilter.startsWith('lift:')
+              ? info?.baseLift === progressFilter.slice(5)
+              : info?.name === progressFilter.slice(3);
+
+          if (matchesFilter && w > 0 && r > 0) {
+            const rpe = s.rpe ? parseFloat(s.rpe.replace(',', '.')) : undefined;
             const est = estimateE1RM(w, r, rpe);
-            if (est > bestForDay) bestForDay = est;
+            if (est > bestDayE1rm) bestDayE1rm = est;
+            if (est > bestE1rm) bestE1rm = est;
+            if (w > bestWeight) bestWeight = w;
           }
         }
       }
-      if (bestForDay > 0) {
-        pts.push({ date: log.date, e1rm: bestForDay, label: log.date.slice(5) });
+      if (bestDayE1rm > 0) {
+        pts.push({ date: log.date, e1rm: bestDayE1rm, label: log.date.slice(5) });
       }
     }
-    return pts;
-  }, [allWeeks, workoutLogs, progressLift]);
+    return {
+      progressPoints: pts,
+      prStats: {
+        bestWeight,
+        bestE1rm: Math.round(bestE1rm * 10) / 10,
+        completedCount,
+        totalTonnage: Math.round(totalTonnage),
+      },
+    };
+  }, [allWeeks, workoutLogs, progressFilter]);
+
+  // 42-day workout heatmap dates
+  const heatmapDays = useMemo(() => {
+    const doneDates = new Set(
+      Object.values(workoutLogs)
+        .filter((l) => l.completed)
+        .map((l) => l.date)
+    );
+    const partialDates = new Set(Object.values(workoutLogs).map((l) => l.date));
+    const arr: { date: string; state: 'done' | 'partial' | 'rest' }[] = [];
+    const base = new Date(todayIso() + 'T00:00:00');
+    for (let i = 41; i >= 0; i--) {
+      const d = new Date(base.getTime() - i * 86400000);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+      arr.push({
+        date: iso,
+        state: doneDates.has(iso) ? 'done' : partialDates.has(iso) ? 'partial' : 'rest',
+      });
+    }
+    return arr;
+  }, [workoutLogs]);
 
   function getOneRmForLift(lift: BaseLift | null): number {
     if (!lift) return 0;
@@ -443,19 +566,25 @@ export const WorkoutTab: React.FC<Props> = ({
         roundingStep: pmStep,
       },
     });
+    hapticSuccess();
     setShowPmModal(false);
   }
 
-  const formatTimer = (sec: number) =>
-    `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  const formatClock = (sec: number) => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
 
   return (
-    <div className="space-y-4 pb-32">
-      {/* Top Bar: Active Week + 1RM Pill + SubView Tabs */}
+    <div className="animate-fade-up space-y-4 pb-32">
+      {/* Top Bar */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-[11px] font-medium uppercase tracking-wider text-indigo-400">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
               Братство Протрузии
             </div>
             <div className="truncate text-sm font-bold text-white">
@@ -463,14 +592,21 @@ export const WorkoutTab: React.FC<Props> = ({
                 ? activeBonus.title
                 : currentWeek
                   ? currentWeek.title
-                  : 'Загрузка программы...'}
+                  : 'База не загружена'}
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <button
+              onClick={() => setPlateModalWeight(60)}
+              className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#131522] px-2 py-1.5 text-[11px] font-semibold text-zinc-300 active:scale-95"
+              title="Калькулятор блинов"
+            >
+              <Disc className="h-3.5 w-3.5 text-sky-400" />
+            </button>
+            <button
               onClick={() => setShowRpeModal(true)}
-              className="rounded-xl border border-white/10 bg-[#13131c] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 active:scale-95"
+              className="rounded-xl border border-white/10 bg-[#131522] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 active:scale-95"
             >
               RPE
             </button>
@@ -482,7 +618,7 @@ export const WorkoutTab: React.FC<Props> = ({
                 setPmStep(settings.oneRepMaxes.roundingStep);
                 setShowPmModal(true);
               }}
-              className="rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-300 active:scale-95"
+              className="rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-300 active:scale-95"
             >
               ПМ: {settings.oneRepMaxes.squat}/{settings.oneRepMaxes.bench}/
               {settings.oneRepMaxes.deadlift}
@@ -490,7 +626,7 @@ export const WorkoutTab: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-[#13131c] p-1 text-xs">
+        <div className="glass-card grid grid-cols-3 gap-1 rounded-2xl p-1 text-xs">
           {(
             [
               ['gym', 'Тренировка'],
@@ -502,7 +638,7 @@ export const WorkoutTab: React.FC<Props> = ({
               key={id}
               onClick={() => setSubView(id)}
               className={`rounded-xl py-2 font-semibold transition ${
-                subView === id ? 'bg-indigo-500 text-white' : 'text-zinc-400'
+                subView === id ? 'bg-indigo-500 text-white shadow' : 'text-zinc-400'
               }`}
             >
               {label}
@@ -515,7 +651,7 @@ export const WorkoutTab: React.FC<Props> = ({
       {subView === 'gym' && (
         <div className="space-y-4">
           {!activeBonus && allWeeks.length === 0 && (
-            <div className="rounded-2xl border border-indigo-400/25 bg-[#13131c] p-5 text-center space-y-3">
+            <div className="glass-card space-y-3 rounded-3xl border border-indigo-400/25 p-5 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300">
                 <Dumbbell className="h-6 w-6" />
               </div>
@@ -555,7 +691,56 @@ export const WorkoutTab: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Day selector (only for regular weeks) */}
+          {/* Live Session Bar */}
+          {(currentDay || activeBonus) && (
+            <div className="glass-card rounded-2xl p-3">
+              <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center gap-3 tabular-nums">
+                  <span className="font-semibold text-white">
+                    Подходы: <b className="text-emerald-400">{liveStats.totalDone}</b>/{liveStats.totalPlanned}
+                  </span>
+                  <span className="text-zinc-400">
+                    Тоннаж: <b className="text-indigo-300">{liveStats.tonnage.toLocaleString('ru-RU')} кг</b>
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setSessionRunning((r) => !r)}
+                    className="flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold tabular-nums text-zinc-200"
+                  >
+                    <Clock className="h-3 w-3 text-indigo-300" />
+                    {formatClock(sessionSec)}
+                  </button>
+                  {sessionSec > 0 && (
+                    <button
+                      onClick={() => {
+                        setSessionRunning(false);
+                        setSessionSec(0);
+                      }}
+                      className="rounded-lg bg-white/5 p-1 text-zinc-400"
+                      aria-label="Сброс времени"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all"
+                  style={{
+                    width: `${
+                      liveStats.totalPlanned > 0
+                        ? Math.min(100, Math.round((liveStats.totalDone / liveStats.totalPlanned) * 100))
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Day selector */}
           {!activeBonus && currentWeek && (
             <div className="grid grid-cols-3 gap-2">
               {currentWeek.days.map((d) => {
@@ -566,10 +751,10 @@ export const WorkoutTab: React.FC<Props> = ({
                   <button
                     key={d.dayNumber}
                     onClick={() => onChangeSettings({ ...settings, activeDayNumber: d.dayNumber })}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-semibold transition ${
+                    className={`flex items-center justify-center gap-1.5 rounded-2xl border py-2.5 text-xs font-semibold transition ${
                       isActive
-                        ? 'border-indigo-400 bg-indigo-500/20 text-white'
-                        : 'border-white/10 bg-[#13131c] text-zinc-400'
+                        ? 'border-indigo-400 bg-indigo-500/20 text-white shadow-md shadow-indigo-500/15'
+                        : 'border-white/10 bg-[#10121c] text-zinc-400'
                     }`}
                   >
                     <span>День {d.dayNumber}</span>
@@ -597,7 +782,7 @@ export const WorkoutTab: React.FC<Props> = ({
 
           {/* Annotations Card */}
           {((activeBonus ? activeBonus.annotations : currentWeek?.annotations) || []).length > 0 && (
-            <div className="rounded-2xl border border-white/10 bg-[#13131c]">
+            <div className="glass-card rounded-2xl">
               <button
                 onClick={() => setShowAnnotations((v) => !v)}
                 className="flex w-full items-center justify-between px-4 py-3 text-left"
@@ -629,7 +814,7 @@ export const WorkoutTab: React.FC<Props> = ({
           {!activeBonus && currentDay && (
             <>
               {/* 1. Warmup Block */}
-              <div className="rounded-2xl border border-white/10 bg-[#13131c] p-4">
+              <div className="glass-card rounded-3xl p-4">
                 <div className="mb-2.5 flex items-center justify-between">
                   <div>
                     <div className="text-xs font-semibold uppercase tracking-wider text-sky-400">
@@ -692,9 +877,10 @@ export const WorkoutTab: React.FC<Props> = ({
                   const firstReps = parseFirstRepCount(ex.reps);
                   const variation = getVariationEstimate(ex.name);
 
-                  // Tier 1: live autoregulation from already-entered sets in this session
+                  // Tier 1: live autoregulation
                   let liveE1rm: number | null = null;
                   const loggedSetsForEx = currentLog?.setsByExercise?.[ex.id] || [];
+                  let todayBestE1rm = 0;
                   for (let i = loggedSetsForEx.length - 1; i >= 0; i--) {
                     const s = loggedSetsForEx[i];
                     const w = parseFloat(s.weight.replace(',', '.'));
@@ -703,12 +889,14 @@ export const WorkoutTab: React.FC<Props> = ({
                     const rpeVal = s.rpe ? parseFloat(s.rpe.replace(',', '.')) : plannedRpe;
                     if (w > 0 && r > 0) {
                       const est = estimateE1RM(w, r, rpeVal);
-                      if (est > 0) {
-                        liveE1rm = est;
-                        break;
-                      }
+                      if (est > todayBestE1rm) todayBestE1rm = est;
+                      if (liveE1rm === null && est > 0) liveE1rm = est;
                     }
                   }
+
+                  const isNewPr = Boolean(
+                    prev?.bestE1rm && todayBestE1rm > prev.bestE1rm + 0.5 && loggedSetsForEx.some((s) => s.done)
+                  );
 
                   let effectiveRpeE1rm: number | null = null;
                   let rpeSourceHint: string | null = null;
@@ -717,7 +905,7 @@ export const WorkoutTab: React.FC<Props> = ({
                   if (ex.prescriptionType === 'rpe') {
                     if (liveE1rm !== null) {
                       effectiveRpeE1rm = liveE1rm;
-                      rpeSourceHint = `По твоему подходу сегодня: e1RM ${Math.round(liveE1rm)} кг`;
+                      rpeSourceHint = `По подходу сегодня: e1RM ${Math.round(liveE1rm)} кг`;
                     } else if (prev?.bestE1rm) {
                       effectiveRpeE1rm = prev.bestE1rm;
                       rpeSourceHint = `По твоей истории: e1RM ${Math.round(prev.bestE1rm)} кг`;
@@ -730,7 +918,12 @@ export const WorkoutTab: React.FC<Props> = ({
                     }
                   }
 
-                  const setDefaults = Array.from({ length: ex.sets }, (_, i) => {
+                  const totalRows = Math.max(
+                    ex.sets + (extraSetsByEx[ex.id] || 0),
+                    loggedSetsForEx.length
+                  );
+
+                  const setDefaults = Array.from({ length: totalRows }, (_, i) => {
                     const pct = ex.percents[i] ?? ex.percents[ex.percents.length - 1] ?? null;
                     const rpe = ex.rpes[i] ?? ex.rpes[ex.rpes.length - 1] ?? null;
                     let hintKg: number | null = null;
@@ -760,21 +953,23 @@ export const WorkoutTab: React.FC<Props> = ({
                   const warmupOpen = !!openWarmupEx[ex.id];
 
                   return (
-                    <div
-                      key={ex.id}
-                      className="rounded-2xl border border-white/10 bg-[#13131c] p-4"
-                    >
+                    <div key={ex.id} className="glass-card rounded-3xl p-4">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <h4 className="text-sm font-semibold text-white">{ex.name}</h4>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h4 className="text-sm font-bold text-white">{ex.name}</h4>
+                            {isNewPr && (
+                              <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                                🔥 PR!
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                             <span className="rounded-md bg-indigo-500/20 px-1.5 py-0.5 font-semibold text-indigo-300">
                               {ex.sets}×{ex.reps}
                             </span>
                             {ex.prescriptionType === 'percent' && (
-                              <span className="text-emerald-300">
-                                {ex.percents.join(' / ')}% от ПМ
-                              </span>
+                              <span className="text-emerald-300">{ex.percents.join(' / ')}% от ПМ</span>
                             )}
                             {ex.prescriptionType === 'rpe' && (
                               <span className="text-amber-300">RPE @{ex.rpes.join('/')}</span>
@@ -782,21 +977,26 @@ export const WorkoutTab: React.FC<Props> = ({
                           </div>
                         </div>
 
-                        <button
-                          onClick={() =>
-                            setOpenWarmupEx((p) => ({ ...p, [ex.id]: !p[ex.id] }))
-                          }
-                          className="shrink-0 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300"
-                        >
-                          Разминка
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            onClick={() => setPlateModalWeight(firstWorkingWeight)}
+                            className="rounded-xl border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-sky-300"
+                            title="Блины на штангу"
+                          >
+                            Блины
+                          </button>
+                          <button
+                            onClick={() => setOpenWarmupEx((p) => ({ ...p, [ex.id]: !p[ex.id] }))}
+                            className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300"
+                          >
+                            Разминка
+                          </button>
+                        </div>
                       </div>
 
-                      {ex.notes && (
-                        <div className="mt-1.5 text-[11px] text-zinc-400">{ex.notes}</div>
-                      )}
+                      {ex.notes && <div className="mt-1.5 text-[11px] text-zinc-400">{ex.notes}</div>}
                       {rpeSourceHint && (
-                        <div className="mt-1 text-[11px] text-amber-300/80">{rpeSourceHint}</div>
+                        <div className="mt-1 text-[11px] text-amber-300/85">{rpeSourceHint}</div>
                       )}
                       {prev && (
                         <div className="mt-1 text-[11px] text-zinc-500">
@@ -805,24 +1005,25 @@ export const WorkoutTab: React.FC<Props> = ({
                       )}
 
                       {warmupOpen && (
-                        <div className="mt-2.5 rounded-xl border border-white/10 bg-black/30 p-2.5 text-[11px] text-zinc-300">
+                        <div className="mt-2.5 rounded-2xl border border-white/10 bg-black/30 p-2.5 text-[11px] text-zinc-300">
                           <div className="mb-1 font-medium text-zinc-400">
-                            Авторазминка к {firstWorkingWeight} кг (по правилу Каспарова):
+                            Авторазминка к {firstWorkingWeight} кг:
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {warmupSteps.map((ws, idx) => (
-                              <span
+                              <button
                                 key={idx}
-                                className="rounded-lg bg-white/5 px-2 py-1 tabular-nums text-zinc-200"
+                                type="button"
+                                onClick={() => setPlateModalWeight(ws.weight)}
+                                className="rounded-lg bg-white/5 px-2 py-1 tabular-nums text-zinc-200 active:bg-white/15"
                               >
                                 {ws.weight}×{ws.reps}
-                              </span>
+                              </button>
                             ))}
                           </div>
                         </div>
                       )}
 
-                      {/* Set Rows */}
                       <div className="mt-3 space-y-1.5">
                         <div className="grid grid-cols-[24px_1fr_58px_48px_46px_34px] items-center gap-1.5 px-1 text-[10px] text-zinc-500">
                           <span>#</span>
@@ -839,16 +1040,20 @@ export const WorkoutTab: React.FC<Props> = ({
                             <div
                               key={sIdx}
                               className={`grid grid-cols-[24px_1fr_58px_48px_46px_34px] items-center gap-1.5 rounded-xl px-1.5 py-1 transition ${
-                                val.done ? 'bg-emerald-500/10' : 'bg-black/25'
+                                val.done ? 'bg-emerald-500/12' : 'bg-black/30'
                               }`}
                             >
                               <span className="text-xs font-semibold text-zinc-400">{sIdx + 1}</span>
-                              <span className="truncate text-[11px] tabular-nums text-zinc-300">
+                              <button
+                                type="button"
+                                onClick={() => def.hintWeight && setPlateModalWeight(def.hintWeight)}
+                                className="truncate text-left text-[11px] tabular-nums text-zinc-300"
+                              >
                                 {def.pct ? `${def.pct}%` : def.rpe ? `@${def.rpe}` : ex.reps}
                                 {def.hintWeight
                                   ? ` · ${isApproxVariation ? '~' : ''}${def.hintWeight}кг`
                                   : ''}
-                              </span>
+                              </button>
                               <input
                                 type="number"
                                 inputMode="decimal"
@@ -857,7 +1062,7 @@ export const WorkoutTab: React.FC<Props> = ({
                                 onChange={(e) =>
                                   updateSet(
                                     ex.id,
-                                    ex.sets,
+                                    totalRows,
                                     sIdx,
                                     { weight: e.target.value },
                                     setDefaults,
@@ -875,7 +1080,7 @@ export const WorkoutTab: React.FC<Props> = ({
                                 onChange={(e) =>
                                   updateSet(
                                     ex.id,
-                                    ex.sets,
+                                    totalRows,
                                     sIdx,
                                     { reps: e.target.value },
                                     setDefaults,
@@ -894,7 +1099,7 @@ export const WorkoutTab: React.FC<Props> = ({
                                 onChange={(e) =>
                                   updateSet(
                                     ex.id,
-                                    ex.sets,
+                                    totalRows,
                                     sIdx,
                                     { rpe: e.target.value },
                                     setDefaults,
@@ -909,7 +1114,7 @@ export const WorkoutTab: React.FC<Props> = ({
                                 onClick={() =>
                                   updateSet(
                                     ex.id,
-                                    ex.sets,
+                                    totalRows,
                                     sIdx,
                                     { done: !val.done },
                                     setDefaults,
@@ -929,6 +1134,23 @@ export const WorkoutTab: React.FC<Props> = ({
                           );
                         })}
                       </div>
+
+                      <div className="mt-2 flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExtraSetsByEx((p) => ({ ...p, [ex.id]: (p[ex.id] || 0) + 1 }))
+                          }
+                          className="flex items-center gap-1 text-[11px] font-medium text-indigo-300"
+                        >
+                          <Plus className="h-3 w-3" /> Подход
+                        </button>
+                        {todayBestE1rm > 0 && (
+                          <span className="text-[11px] tabular-nums text-zinc-400">
+                            Сегодня e1RM: <b className="text-white">{todayBestE1rm} кг</b>
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -936,7 +1158,7 @@ export const WorkoutTab: React.FC<Props> = ({
                 {currentDay.mainCallouts.map((c, idx) => (
                   <div
                     key={idx}
-                    className="flex gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200"
+                    className="flex gap-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200"
                   >
                     <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
                     <span>{c}</span>
@@ -955,19 +1177,21 @@ export const WorkoutTab: React.FC<Props> = ({
 
                 {currentDay.hypertrophy.map((ex) => {
                   const prev = lastExerciseHistory.get(ex.name.toLowerCase());
-                  const setDefaults = Array.from({ length: ex.sets }, () => ({
+                  const loggedSetsForEx = currentLog?.setsByExercise?.[ex.id] || [];
+                  const totalRows = Math.max(
+                    ex.sets + (extraSetsByEx[ex.id] || 0),
+                    loggedSetsForEx.length
+                  );
+                  const setDefaults = Array.from({ length: totalRows }, () => ({
                     weight: null,
                     reps: ex.reps,
                     rpe: ex.rpe,
                   }));
                   return (
-                    <div
-                      key={ex.id}
-                      className="rounded-2xl border border-white/10 bg-[#13131c] p-4"
-                    >
+                    <div key={ex.id} className="glass-card rounded-3xl p-4">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <h4 className="text-sm font-semibold text-white">{ex.name}</h4>
+                          <h4 className="text-sm font-bold text-white">{ex.name}</h4>
                           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs">
                             <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300">
                               {ex.sets}×{ex.reps}
@@ -997,7 +1221,7 @@ export const WorkoutTab: React.FC<Props> = ({
                             <div
                               key={sIdx}
                               className={`grid grid-cols-[24px_1fr_64px_56px_34px] items-center gap-1.5 rounded-xl px-1.5 py-1 ${
-                                val.done ? 'bg-emerald-500/10' : 'bg-black/25'
+                                val.done ? 'bg-emerald-500/12' : 'bg-black/30'
                               }`}
                             >
                               <span className="text-xs font-semibold text-zinc-400">{sIdx + 1}</span>
@@ -1010,7 +1234,7 @@ export const WorkoutTab: React.FC<Props> = ({
                                 onChange={(e) =>
                                   updateSet(
                                     ex.id,
-                                    ex.sets,
+                                    totalRows,
                                     sIdx,
                                     { weight: e.target.value },
                                     setDefaults,
@@ -1028,7 +1252,7 @@ export const WorkoutTab: React.FC<Props> = ({
                                 onChange={(e) =>
                                   updateSet(
                                     ex.id,
-                                    ex.sets,
+                                    totalRows,
                                     sIdx,
                                     { reps: e.target.value },
                                     setDefaults,
@@ -1043,7 +1267,7 @@ export const WorkoutTab: React.FC<Props> = ({
                                 onClick={() =>
                                   updateSet(
                                     ex.id,
-                                    ex.sets,
+                                    totalRows,
                                     sIdx,
                                     { done: !val.done },
                                     setDefaults,
@@ -1063,6 +1287,16 @@ export const WorkoutTab: React.FC<Props> = ({
                           );
                         })}
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExtraSetsByEx((p) => ({ ...p, [ex.id]: (p[ex.id] || 0) + 1 }))
+                        }
+                        className="mt-2 flex items-center gap-1 text-[11px] font-medium text-emerald-300"
+                      >
+                        <Plus className="h-3 w-3" /> Подход
+                      </button>
                     </div>
                   );
                 })}
@@ -1070,7 +1304,7 @@ export const WorkoutTab: React.FC<Props> = ({
                 {currentDay.hypertrophyCallouts.map((c, idx) => (
                   <div
                     key={idx}
-                    className="flex gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200"
+                    className="flex gap-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200"
                   >
                     <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
                     <span>{c}</span>
@@ -1078,8 +1312,26 @@ export const WorkoutTab: React.FC<Props> = ({
                 ))}
               </div>
 
+              {/* Session Note */}
+              <div className="glass-card rounded-2xl p-3">
+                <input
+                  type="text"
+                  value={currentLog?.note || ''}
+                  onChange={(e) => {
+                    if (!logKey) return;
+                    const log = getOrCreateLog();
+                    onChangeLogs({
+                      ...workoutLogs,
+                      [logKey]: { ...log, note: e.target.value, updatedAt: new Date().toISOString() },
+                    });
+                  }}
+                  placeholder="Заметка к тренировке (самочувствие, поясница, техника)..."
+                  className="w-full bg-transparent text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none"
+                />
+              </div>
+
               {/* Finish Workout CTA */}
-              <div className="flex gap-2 pt-2">
+              <div className="flex gap-2 pt-1">
                 <button
                   onClick={handleCompleteDay}
                   className={`flex flex-1 items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold transition ${
@@ -1094,7 +1346,7 @@ export const WorkoutTab: React.FC<Props> = ({
                 {currentLog?.completed && (
                   <button
                     onClick={handleAdvanceNextDay}
-                    className="rounded-2xl border border-white/15 bg-[#13131c] px-4 py-3.5 text-xs font-semibold text-white"
+                    className="glass-card rounded-2xl px-4 py-3.5 text-xs font-semibold text-white"
                   >
                     Дальше →
                   </button>
@@ -1106,7 +1358,7 @@ export const WorkoutTab: React.FC<Props> = ({
           {/* BONUS WORKOUT (ПОХМЕЛЬНЫЙ ДЕНЬ) */}
           {activeBonus && (
             <div className="space-y-3">
-              <div className="rounded-2xl border border-white/10 bg-[#13131c] p-4">
+              <div className="glass-card rounded-3xl p-4">
                 <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-sky-400">
                   ЛФК / Мобильность / Выносливость
                 </div>
@@ -1127,13 +1379,10 @@ export const WorkoutTab: React.FC<Props> = ({
                   rpe: 8,
                 }));
                 return (
-                  <div
-                    key={ex.id}
-                    className="rounded-2xl border border-white/10 bg-[#13131c] p-4"
-                  >
+                  <div key={ex.id} className="glass-card rounded-3xl p-4">
                     <div className="flex items-start justify-between">
                       <div>
-                        <h4 className="text-sm font-semibold text-white">{ex.name}</h4>
+                        <h4 className="text-sm font-bold text-white">{ex.name}</h4>
                         <span className="text-xs text-amber-300">
                           {ex.sets}×{ex.reps} · RPE @8
                         </span>
@@ -1152,7 +1401,7 @@ export const WorkoutTab: React.FC<Props> = ({
                           <div
                             key={sIdx}
                             className={`grid grid-cols-[24px_1fr_64px_56px_34px] items-center gap-1.5 rounded-xl px-1.5 py-1 ${
-                              val.done ? 'bg-emerald-500/10' : 'bg-black/25'
+                              val.done ? 'bg-emerald-500/12' : 'bg-black/30'
                             }`}
                           >
                             <span className="text-xs font-semibold text-zinc-400">{sIdx + 1}</span>
@@ -1229,12 +1478,11 @@ export const WorkoutTab: React.FC<Props> = ({
       {/* ================= SUB-VIEW: LIBRARY ================= */}
       {subView === 'library' && (
         <div className="space-y-3">
-          {/* Active vs Archive Switch + PDF Upload */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex rounded-xl border border-white/10 bg-[#13131c] p-1 text-xs">
+            <div className="glass-card flex rounded-xl p-1 text-xs">
               <button
                 onClick={() => setLibraryScope('active')}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium ${
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium ${
                   libraryScope === 'active' ? 'bg-indigo-500 text-white' : 'text-zinc-400'
                 }`}
               >
@@ -1242,7 +1490,7 @@ export const WorkoutTab: React.FC<Props> = ({
               </button>
               <button
                 onClick={() => setLibraryScope('archive')}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium ${
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium ${
                   libraryScope === 'archive' ? 'bg-indigo-500 text-white' : 'text-zinc-400'
                 }`}
               >
@@ -1251,7 +1499,7 @@ export const WorkoutTab: React.FC<Props> = ({
             </div>
 
             <div className="flex items-center gap-1.5">
-              <label className="flex cursor-pointer items-center gap-1 rounded-xl border border-white/15 bg-[#13131c] px-2.5 py-2 text-xs font-semibold text-zinc-200 active:scale-95">
+              <label className="glass-card flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold text-zinc-200 active:scale-95">
                 <Upload className="h-3.5 w-3.5 text-emerald-400" />
                 JSON
                 <input
@@ -1261,7 +1509,7 @@ export const WorkoutTab: React.FC<Props> = ({
                   className="hidden"
                 />
               </label>
-              <label className="flex cursor-pointer items-center gap-1 rounded-xl border border-white/15 bg-[#13131c] px-2.5 py-2 text-xs font-semibold text-zinc-200 active:scale-95">
+              <label className="glass-card flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold text-zinc-200 active:scale-95">
                 <Upload className="h-3.5 w-3.5 text-indigo-400" />
                 {importingPdf ? '...' : '+ PDF'}
                 <input
@@ -1275,13 +1523,24 @@ export const WorkoutTab: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* Exercise Search */}
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+            <input
+              type="text"
+              value={librarySearch}
+              onChange={(e) => setLibrarySearch(e.target.value)}
+              placeholder="Найти упражнение (напр. узким, пауз, становая)..."
+              className="w-full rounded-2xl border border-white/10 bg-[#10121c] py-2 pl-9 pr-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
           {importMsg && (
             <div className="rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-3 py-2 text-xs text-indigo-200">
               {importMsg}
             </div>
           )}
 
-          {/* Bonus Hangover Day */}
           {libraryScope === 'active' && (programDb?.bonusWorkouts || []).length > 0 && (
             <button
               onClick={() => {
@@ -1305,22 +1564,18 @@ export const WorkoutTab: React.FC<Props> = ({
             </button>
           )}
 
-          {/* Macrocycles Accordion */}
           <div className="space-y-2">
             {groupedLibrary.map(({ macro, parts }) => {
-              const isOpen = expandedMacro === macro;
+              const isOpen = librarySearch.trim().length > 0 || expandedMacro === macro;
               const totalInMacro = parts.reduce((s, p) => s + p.weeks.length, 0);
               return (
-                <div
-                  key={macro}
-                  className="overflow-hidden rounded-2xl border border-white/10 bg-[#13131c]"
-                >
+                <div key={macro} className="glass-card overflow-hidden rounded-2xl">
                   <button
-                    onClick={() => setExpandedMacro(isOpen ? null : macro)}
+                    onClick={() => setExpandedMacro(isOpen && !librarySearch ? null : macro)}
                     className="flex w-full items-center justify-between px-4 py-3 text-left"
                   >
                     <div>
-                      <div className="text-sm font-semibold text-white">
+                      <div className="text-sm font-bold text-white">
                         Макроцикл {macro}
                         {macro === 7 && libraryScope === 'active' && (
                           <span className="ml-2 rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10px] text-indigo-300">
@@ -1402,11 +1657,11 @@ export const WorkoutTab: React.FC<Props> = ({
             ).map(([lift, label, pm]) => (
               <button
                 key={lift}
-                onClick={() => setProgressLift(lift)}
+                onClick={() => setProgressFilter(`lift:${lift}`)}
                 className={`rounded-2xl border p-3 text-left transition ${
-                  progressLift === lift
+                  progressFilter === `lift:${lift}`
                     ? 'border-indigo-400 bg-indigo-500/15'
-                    : 'border-white/10 bg-[#13131c]'
+                    : 'glass-card'
                 }`}
               >
                 <div className="text-[11px] text-zinc-400">{label} (ПМ)</div>
@@ -1415,16 +1670,64 @@ export const WorkoutTab: React.FC<Props> = ({
             ))}
           </div>
 
-          <div className="rounded-2xl border border-white/10 bg-[#13131c] p-4">
+          {/* Exercise Filter Dropdown */}
+          {loggedExerciseNames.length > 0 && (
+            <select
+              value={progressFilter}
+              onChange={(e) => setProgressFilter(e.target.value)}
+              className="w-full rounded-2xl border border-white/10 bg-[#10121c] px-3 py-2.5 text-xs text-zinc-200 focus:outline-none"
+            >
+              <option value="lift:bench">Все жимы лёжа (база)</option>
+              <option value="lift:squat">Все приседания (база)</option>
+              <option value="lift:deadlift">Все становые тяги (база)</option>
+              {loggedExerciseNames.map((nm) => (
+                <option key={nm} value={`ex:${nm}`}>
+                  {nm}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* PR Board */}
+          <div className="grid grid-cols-4 gap-2 text-center">
+            <div className="glass-card rounded-2xl p-2.5">
+              <div className="text-[10px] text-zinc-400">Макс вес</div>
+              <div className="mt-0.5 text-sm font-bold tabular-nums text-white">
+                {prStats.bestWeight > 0 ? `${prStats.bestWeight} кг` : '—'}
+              </div>
+            </div>
+            <div className="glass-card rounded-2xl p-2.5">
+              <div className="text-[10px] text-zinc-400">Макс e1RM</div>
+              <div className="mt-0.5 text-sm font-bold tabular-nums text-emerald-400">
+                {prStats.bestE1rm > 0 ? `${prStats.bestE1rm} кг` : '—'}
+              </div>
+            </div>
+            <div className="glass-card rounded-2xl p-2.5">
+              <div className="text-[10px] text-zinc-400">Тренировок</div>
+              <div className="mt-0.5 text-sm font-bold tabular-nums text-indigo-300">
+                {prStats.completedCount}
+              </div>
+            </div>
+            <div className="glass-card rounded-2xl p-2.5">
+              <div className="text-[10px] text-zinc-400">Тоннаж</div>
+              <div className="mt-0.5 text-sm font-bold tabular-nums text-amber-300">
+                {prStats.totalTonnage >= 1000
+                  ? `${(prStats.totalTonnage / 1000).toFixed(1)} т`
+                  : `${prStats.totalTonnage} кг`}
+              </div>
+            </div>
+          </div>
+
+          <div className="glass-card rounded-3xl p-4">
             <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
                 <Trophy className="h-4 w-4 text-amber-400" />
                 Расчётный 1ПМ (e1RM)
               </div>
               <span className="text-[11px] text-zinc-400">По таблице Каспарова</span>
             </div>
             <LineTrendChart
-              points={progressData.map((p) => ({
+              points={progressPoints.map((p) => ({
                 label: p.label,
                 raw: p.e1rm,
                 trend: p.e1rm,
@@ -1434,8 +1737,33 @@ export const WorkoutTab: React.FC<Props> = ({
             />
           </div>
 
-          <div className="rounded-2xl border border-white/10 bg-[#13131c] p-4">
-            <h3 className="mb-2 text-sm font-semibold text-white">История тренировок</h3>
+          {/* 42-Day Activity Grid */}
+          <div className="glass-card rounded-3xl p-4">
+            <div className="mb-2.5 flex items-center justify-between text-xs">
+              <span className="font-bold text-white">Календарь (6 недель)</span>
+              <span className="text-[10px] text-zinc-400">Зелёный — завершена</span>
+            </div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {heatmapDays.map((d) => (
+                <div
+                  key={d.date}
+                  title={d.date}
+                  className={`flex h-7 items-center justify-center rounded-lg text-[10px] tabular-nums ${
+                    d.state === 'done'
+                      ? 'bg-emerald-500/80 font-bold text-black'
+                      : d.state === 'partial'
+                        ? 'bg-indigo-500/40 text-indigo-100'
+                        : 'bg-white/[0.04] text-zinc-600'
+                  }`}
+                >
+                  {d.date.slice(8)}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="glass-card rounded-3xl p-4">
+            <h3 className="mb-2 text-sm font-bold text-white">История тренировок</h3>
             {Object.values(workoutLogs).length === 0 ? (
               <div className="py-6 text-center text-xs text-zinc-500">
                 Отметь подходы на тренировке — здесь появится твоя история и графики прогресса.
@@ -1459,6 +1787,8 @@ export const WorkoutTab: React.FC<Props> = ({
                           </div>
                           <div className="text-[11px] text-zinc-500">
                             {log.date} · подходов: {totalSets}
+                            {log.tonnageKg ? ` · ${log.tonnageKg.toLocaleString('ru-RU')} кг` : ''}
+                            {log.durationMin ? ` · ${log.durationMin} мин` : ''}
                           </div>
                         </div>
                         {log.completed && (
@@ -1477,10 +1807,10 @@ export const WorkoutTab: React.FC<Props> = ({
 
       {/* Floating Rest Timer Bar */}
       {(timerSec > 0 || timerRunning) && (
-        <div className="fixed bottom-20 left-3 right-3 z-40 mx-auto flex max-w-md items-center justify-between rounded-2xl border border-indigo-400/30 bg-[#161626]/95 px-4 py-2.5 shadow-2xl backdrop-blur-md">
+        <div className="fixed bottom-24 left-3 right-3 z-40 mx-auto flex max-w-md items-center justify-between rounded-2xl border border-indigo-400/35 bg-[#121424]/95 px-4 py-2.5 shadow-2xl backdrop-blur-xl">
           <div>
             <div className="text-[10px] uppercase tracking-wider text-indigo-300">{timerLabel}</div>
-            <div className="text-xl font-bold tabular-nums text-white">{formatTimer(timerSec)}</div>
+            <div className="text-xl font-bold tabular-nums text-white">{formatClock(timerSec)}</div>
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -1516,13 +1846,13 @@ export const WorkoutTab: React.FC<Props> = ({
 
       {/* 1RM Quick Edit Modal */}
       {showPmModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
           <form
             onSubmit={saveOneRepMaxes}
-            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#141420] p-5 sm:rounded-3xl"
+            className="safe-bottom w-full max-w-sm rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl"
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-base font-semibold text-white">
+              <h3 className="flex items-center gap-2 text-base font-bold text-white">
                 <Dumbbell className="h-4 w-4 text-indigo-400" /> Мои ПМ (1RM) в кг
               </h3>
               <button
@@ -1595,59 +1925,17 @@ export const WorkoutTab: React.FC<Props> = ({
         </div>
       )}
 
-      {/* RPE Reference Modal */}
-      {showRpeModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
-          <div className="safe-bottom w-full max-w-md rounded-t-3xl border border-white/10 bg-[#141420] p-4 sm:rounded-3xl">
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-white">Таблица RPE → % от 1ПМ</h3>
-                <p className="text-[11px] text-zinc-400">RPE @8 = 2 повтора в запасе, @9 = 1 повтор</p>
-              </div>
-              <button
-                onClick={() => setShowRpeModal(false)}
-                className="rounded-full bg-white/5 p-1.5 text-zinc-400"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-center text-[10px] tabular-nums">
-                <thead>
-                  <tr className="text-zinc-400">
-                    <th className="py-1 pr-1 text-left">RPE</th>
-                    {RPE_REPS.slice(0, 10).map((r) => (
-                      <th key={r} className="px-1 py-1">
-                        {r}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {RPE_VALUES.map((rpe) => (
-                    <tr key={rpe}>
-                      <td className="py-1 pr-1 text-left font-semibold text-indigo-300">@{rpe}</td>
-                      {RPE_TABLE[rpe].slice(0, 10).map((pct, i) => (
-                        <td key={i} className="px-1 py-1 text-zinc-200">
-                          {pct.toFixed(0)}%
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="mt-3 flex justify-end">
-              <button
-                onClick={() => startTimer(180, 'Таймер 3:00')}
-                className="flex items-center gap-1 rounded-xl bg-white/5 px-3 py-1.5 text-xs text-zinc-300"
-              >
-                <RotateCcw className="h-3.5 w-3.5" /> Запустить 3:00
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <RpeCalculatorModal
+        open={showRpeModal}
+        oneRepMaxes={settings.oneRepMaxes}
+        onClose={() => setShowRpeModal(false)}
+      />
+
+      <PlateCalculatorModal
+        open={plateModalWeight !== null}
+        initialWeight={plateModalWeight ?? 60}
+        onClose={() => setPlateModalWeight(null)}
+      />
     </div>
   );
 };

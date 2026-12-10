@@ -41,6 +41,7 @@ export const SettingsModal: React.FC<Props> = ({
   const [usdtRate, setUsdtRate] = useState(String(settings.ratesToRub.USDT));
   const [tonRate, setTonRate] = useState(String(settings.ratesToRub.TON));
   const [btcRate, setBtcRate] = useState(String(settings.ratesToRub.BTC));
+  const [incomeGoal, setIncomeGoal] = useState(String(settings.monthlyIncomeGoal ?? 100000));
   const [targetWeight, setTargetWeight] = useState(String(settings.bodyGoals.targetWeightKg));
   const [targetCal, setTargetCal] = useState(String(settings.bodyGoals.targetCalories));
   const [targetSteps, setTargetSteps] = useState(String(settings.bodyGoals.targetSteps));
@@ -76,6 +77,7 @@ export const SettingsModal: React.FC<Props> = ({
         TON: parseFloat(tonRate.replace(',', '.')) || settings.ratesToRub.TON,
         BTC: parseFloat(btcRate.replace(',', '.')) || settings.ratesToRub.BTC,
       },
+      monthlyIncomeGoal: parseInt(incomeGoal, 10) || 100000,
       bodyGoals: {
         ...settings.bodyGoals,
         targetWeightKg: parseFloat(targetWeight.replace(',', '.')) || settings.bodyGoals.targetWeightKg,
@@ -93,7 +95,7 @@ export const SettingsModal: React.FC<Props> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `big-d-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `pulse-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -163,24 +165,42 @@ export const SettingsModal: React.FC<Props> = ({
     }
   }
 
+  const totalWeeksCount = (programDb?.weeks.length || 0) + customWeeks.length;
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
-      <div className="safe-bottom max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#141420] p-5 sm:rounded-3xl">
+      <div className="safe-bottom max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#11131e] p-5 sm:rounded-3xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-bold text-white">Настройки и синхронизация</h2>
-          <button
-            onClick={onClose}
-            className="rounded-full bg-white/5 p-1.5 text-zinc-400"
-          >
+          <button onClick={onClose} className="rounded-full bg-white/5 p-1.5 text-zinc-400">
             <X className="h-4 w-4" />
           </button>
         </div>
 
+        {/* Local DB Stats */}
+        <div className="mb-4 grid grid-cols-4 gap-1.5 rounded-2xl border border-white/10 bg-black/25 p-2.5 text-center text-[10px]">
+          <div>
+            <div className="font-bold tabular-nums text-white">{finance.transactions.length}</div>
+            <div className="text-zinc-500">Операций</div>
+          </div>
+          <div>
+            <div className="font-bold tabular-nums text-white">{Object.keys(workoutLogs).length}</div>
+            <div className="text-zinc-500">Тренировок</div>
+          </div>
+          <div>
+            <div className="font-bold tabular-nums text-white">{Object.keys(bodyEntries).length}</div>
+            <div className="text-zinc-500">Замеров</div>
+          </div>
+          <div>
+            <div className="font-bold tabular-nums text-indigo-300">{totalWeeksCount}</div>
+            <div className="text-zinc-500">Недель</div>
+          </div>
+        </div>
+
         <form onSubmit={handleSavePrefs} className="space-y-4">
-          {/* Rates */}
           <div className="rounded-2xl border border-white/10 bg-black/25 p-3.5">
-            <div className="mb-2 text-xs font-semibold text-zinc-300">Курсы валют к ₽</div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="mb-2 text-xs font-semibold text-zinc-300">Курсы валют и доход</div>
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="mb-1 block text-[10px] text-zinc-500">USDT / $</label>
                 <input
@@ -213,10 +233,19 @@ export const SettingsModal: React.FC<Props> = ({
                   className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-white"
                 />
               </div>
+              <div>
+                <label className="mb-1 block text-[10px] text-zinc-500">Цель дохода / мес (₽)</label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={incomeGoal}
+                  onChange={(e) => setIncomeGoal(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-emerald-300"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Body Goals */}
           <div className="rounded-2xl border border-white/10 bg-black/25 p-3.5">
             <div className="mb-2 text-xs font-semibold text-zinc-300">Цели тела и активности</div>
             <div className="grid grid-cols-3 gap-2">
@@ -254,8 +283,7 @@ export const SettingsModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* GitHub Gist Sync */}
-          <div className="rounded-2xl border border-white/10 bg-black/25 p-3.5 space-y-2">
+          <div className="space-y-2 rounded-2xl border border-white/10 bg-black/25 p-3.5">
             <div className="text-xs font-semibold text-zinc-300">
               Облачный бэкап (приватный GitHub Gist)
             </div>
@@ -293,15 +321,11 @@ export const SettingsModal: React.FC<Props> = ({
             </div>
           </div>
 
-          <button
-            type="submit"
-            className="w-full rounded-xl bg-indigo-500 py-2.5 text-sm font-semibold text-white"
-          >
+          <button type="submit" className="w-full rounded-xl bg-indigo-500 py-2.5 text-sm font-semibold text-white">
             Сохранить параметры
           </button>
         </form>
 
-        {/* Local File Backup */}
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button
             onClick={handleExportJson}
@@ -326,13 +350,12 @@ export const SettingsModal: React.FC<Props> = ({
           </div>
         )}
 
-        {/* iPhone PWA Instructions */}
         <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 text-[11px] leading-relaxed text-zinc-400">
           <div className="mb-1 flex items-center gap-1.5 font-semibold text-zinc-200">
             <Smartphone className="h-3.5 w-3.5 text-indigo-400" /> Как поставить на рабочий стол iPhone
           </div>
           Открой сайт в <b>Safari</b> → нажми кнопку <b>«Поделиться»</b> (квадрат со стрелкой вверх) → выбери{' '}
-          <b>«На экран "Домой"»</b>. Приложение появится как отдельная иконка и будет работать офлайн без App Store.
+          <b>«На экран "Домой"»</b>. Приложение появится как отдельная иконка <b>Pulse</b> и будет работать офлайн.
         </div>
       </div>
     </div>
