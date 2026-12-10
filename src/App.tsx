@@ -110,7 +110,7 @@ export function App() {
   if (!ready) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#09090f] text-sm text-zinc-400">
-        Загрузка Pulse...
+        Загрузка BIG D...
       </div>
     );
   }
@@ -120,11 +120,13 @@ export function App() {
       {/* Top Sticky Header */}
       <header className="safe-top sticky top-0 z-30 border-b border-white/5 bg-[#09090f]/85 px-4 pb-2.5 backdrop-blur-xl">
         <div className="mx-auto flex max-w-xl items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-emerald-400 text-xs font-black text-white shadow-sm">
-              P
-            </span>
-            <span className="text-base font-bold tracking-tight text-white">Pulse</span>
+          <div className="flex items-center gap-2.5">
+            <img
+              src="./icon-192.png?v=2"
+              alt="BIG D"
+              className="h-8 w-8 rounded-xl border border-white/10 object-cover shadow-sm"
+            />
+            <span className="text-base font-extrabold tracking-tight text-white">BIG D</span>
           </div>
           <button
             onClick={() => setSettingsOpen(true)}

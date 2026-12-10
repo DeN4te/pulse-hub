@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pulse-hub-v2';
+const CACHE_NAME = 'pulse-hub-v3';
 const SHELL_URLS = [
   './',
   './index.html',

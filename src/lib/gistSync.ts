@@ -11,7 +11,7 @@ export async function pushBackupToGist(
   if (!cleanToken) throw new Error('Укажите GitHub Personal Access Token (с правом gist)');
 
   const body = {
-    description: 'Pulse Hub — личный бэкап (Финансы, Тренировки, Вес)',
+    description: 'BIG D — личный бэкап (Финансы, Тренировки, Вес)',
     public: false,
     files: {
       [GIST_FILENAME]: {
