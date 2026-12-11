@@ -38,6 +38,7 @@ import {
   estimateE1RM,
   generateWarmupSets,
   getVariationEstimate,
+  isMainCompetitionLift,
   parseFirstRepCount,
 } from '../lib/rpe';
 import { parseProgramPdfFile } from '../lib/pdfImporter';
@@ -500,10 +501,10 @@ export const WorkoutTab: React.FC<Props> = ({
           const r = parseInt(s.reps, 10) || 0;
           if (s.done && w > 0 && r > 0) totalTonnage += w * r;
 
-          const matchesFilter =
-            progressFilter.startsWith('lift:')
-              ? info?.baseLift === progressFilter.slice(5)
-              : info?.name === progressFilter.slice(3);
+          const matchesFilter = progressFilter.startsWith('lift:')
+            ? info?.baseLift === progressFilter.slice(5) &&
+              isMainCompetitionLift(info.name, info.baseLift)
+            : info?.name === progressFilter.slice(3);
 
           if (matchesFilter && w > 0 && r > 0) {
             const rpe = s.rpe ? parseFloat(s.rpe.replace(',', '.')) : undefined;
@@ -1679,9 +1680,9 @@ export const WorkoutTab: React.FC<Props> = ({
               onChange={(e) => setProgressFilter(e.target.value)}
               className="w-full rounded-2xl border border-white/10 bg-[#10121c] px-3 py-2.5 text-xs text-zinc-200 focus:outline-none"
             >
-              <option value="lift:bench">Все жимы лёжа (база)</option>
-              <option value="lift:squat">Все приседания (база)</option>
-              <option value="lift:deadlift">Все становые тяги (база)</option>
+              <option value="lift:bench">Жим лёжа (только основной)</option>
+              <option value="lift:squat">Приседания (только основные)</option>
+              <option value="lift:deadlift">Становая тяга (только основная)</option>
               {loggedExerciseNames.map((nm) => (
                 <option key={nm} value={`ex:${nm}`}>
                   {nm}
@@ -1737,6 +1738,11 @@ export const WorkoutTab: React.FC<Props> = ({
               unit="кг"
               accentColor="#34d399"
             />
+            {progressFilter.startsWith('lift:') && progressPoints.length === 0 && (
+              <p className="mt-2 text-center text-[11px] text-zinc-500">
+                Пока нет подходов в основном движении — вариации можно выбрать в списке выше.
+              </p>
+            )}
           </div>
 
           {/* 42-Day Activity Grid */}

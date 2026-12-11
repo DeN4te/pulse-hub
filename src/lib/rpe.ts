@@ -1,3 +1,5 @@
+import type { BaseLift } from '../types';
+
 // Exact RPE -> % of 1RM lookup table from Kasparov's "Братство Протрузии" PDFs
 export const RPE_VALUES = [10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5] as const;
 export const RPE_REPS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
@@ -136,5 +138,45 @@ export function getVariationEstimate(exerciseName: string): VariationEstimate {
     isVariation: clamped < 0.995,
     label: labels.length > 0 ? labels.join(', ') : null,
   };
+}
+
+const COMMON_VARIATION_MODIFIERS = [
+  '+',
+  'двусет',
+  'пауз',
+  'эксцентрик',
+  'негативн',
+  'динамич',
+  'на скорость',
+  'резин',
+  'цеп',
+];
+
+const LIFT_VARIATION_MODIFIERS: Record<BaseLift, string[]> = {
+  bench: [
+    'узким',
+    'узикм',
+    'обратным',
+    'средним',
+    'широким',
+    'ногами',
+    'ноги',
+    'наклон',
+    'гантел',
+    'собственным весом',
+    'бруск',
+    'доск',
+    'слингшот',
+  ],
+  squat: ['фронтальн', 'ящик', 'узкой', 'широкой', 'глубок', 'гоблет', 'без остановки', 'скамь'],
+  deadlift: ['дефицит', 'плинт', 'до колена', 'ямы', 'широким хват', 'румынск'],
+};
+
+export function isMainCompetitionLift(exerciseName: string, baseLift: BaseLift | null): boolean {
+  if (!baseLift) return false;
+  const low = exerciseName.toLowerCase();
+  if (COMMON_VARIATION_MODIFIERS.some((kw) => low.includes(kw))) return false;
+  if (LIFT_VARIATION_MODIFIERS[baseLift].some((kw) => low.includes(kw))) return false;
+  return true;
 }
 
